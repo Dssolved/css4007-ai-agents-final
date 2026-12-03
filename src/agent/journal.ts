@@ -32,8 +32,13 @@ export interface JournalEntry {
   summary: string
   /** auto — the agent did it alone (allowed by the code); confirmed — the person ticked it */
   how: 'auto' | 'confirmed'
+  /** The checklist item it came from, if the person ticked it */
+  proposal?: string
   undone: boolean
 }
+
+/** Said once on top of the checklist, not on every line */
+export const UNTRUSTED_REASON = 'notes were read in this conversation, so nothing changes without you'
 
 export interface Session {
   dataset: Dataset
@@ -115,7 +120,8 @@ function applyInverse(ds: Dataset, inv: Inverse) {
   }
 }
 
-const touches = (c: Change) => (c.kind === 'add_task' ? c.task.id : c.kind === 'move_task' ? c.taskId : c.reminder.id)
+/** The task or reminder a change is about */
+export const touches = (c: Change) => (c.kind === 'add_task' ? c.task.id : c.kind === 'move_task' ? c.taskId : c.reminder.id)
 
 /**
  * The plan as it would be with everything pending plus `change`, on a copy — what the plan check
@@ -154,9 +160,14 @@ export function propose(s: Session, change: Change, reasons: string[]): Proposal
 /** The checklist the person sees: everything ticked by default, untick what you don't want */
 export function checklist(s: Session): string {
   if (!s.pending.length) return 'Nothing waits for your OK.'
+  const untrusted = s.pending.some((p) => p.reasons.includes(UNTRUSTED_REASON))
   return [
     `${s.pending.length} change(s) wait for your OK — untick what you don't want:`,
-    ...s.pending.map((p) => `[x] ${p.id}  ${p.summary}  — ${p.reasons.join('; ')}`),
+    ...(untrusted ? [`(${UNTRUSTED_REASON[0].toUpperCase()}${UNTRUSTED_REASON.slice(1)}.)`] : []),
+    ...s.pending.map((p) => {
+      const why = p.reasons.filter((r) => r !== UNTRUSTED_REASON)
+      return `[x] ${p.id}  ${p.summary}${why.length ? `  — ${why.join('; ')}` : ''}`
+    }),
   ].join('\n')
 }
 
@@ -170,7 +181,9 @@ export function confirm(s: Session, ticked: string[]) {
   for (const p of s.pending) {
     if (!ticked.includes(p.id)) continue
     try {
-      applied.push(commit(s, p.change, 'confirmed'))
+      const e = commit(s, p.change, 'confirmed')
+      e.proposal = p.id
+      applied.push(e)
     } catch (e) {
       skipped.push({ id: p.id, summary: p.summary, why: (e as Error).message })
     }

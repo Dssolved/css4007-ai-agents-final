@@ -96,6 +96,8 @@ test('a new task that copies an open one is rejected with the id to plan instead
   // another session of a repeating habit is not a copy; a different thing with a shared word is not either
   assert.equal(add(fresh(), { title: 'Gym', sphere: 'health', size: 'normal', date: '2026-11-25' }).status, 'waiting_for_confirmation')
   assert.equal(add(fresh(), { title: 'Buy a bike pump', date: '2026-11-25' }).status, 'waiting_for_confirmation')
+  // …but the same habit on the day it is already planned is a copy (live run 3.12: "Gym (1)" on Monday)
+  rejectedBy(add(fresh(), { title: 'Gym (1)', sphere: 'health', size: 'normal', date: '2026-11-23' }), /^duplicate: .*id t207, 2026-11-23/)
 })
 
 test('a windowed task without a time cannot go where another rule closes its window (live run 28.11)', () => {

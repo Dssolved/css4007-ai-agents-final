@@ -8,7 +8,7 @@
 // Everything else asks. Each failed condition becomes a reason the person sees next to the item.
 import { daysBetween, isWeekend } from '../data/time.ts'
 import { dayLoad } from '../analytics/rhythm.ts'
-import type { Change, Session } from './journal.ts'
+import { UNTRUSTED_REASON, type Change, type Session } from './journal.ts'
 
 export const AUTO_MOVE = {
   /** At most this many days ahead of today */
@@ -26,7 +26,7 @@ export function tierOf(s: Session, c: Change): Tier {
   const ds = s.dataset
   const t = ds.tasks.find((x) => x.id === c.taskId)!
   const reasons: string[] = []
-  if (s.untrusted) reasons.push('notes were read in this conversation, so nothing changes without you')
+  if (s.untrusted) reasons.push(UNTRUSTED_REASON)
   if (t.size !== 'small') reasons.push(`not a small task (${t.size})`)
   if (!t.date) reasons.push('it has no day yet — planning it is your call')
   if (daysBetween(ds.today, c.to) > AUTO_MOVE.maxDaysAhead) reasons.push(`more than ${AUTO_MOVE.maxDaysAhead} days ahead`)

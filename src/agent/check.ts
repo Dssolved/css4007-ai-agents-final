@@ -5,7 +5,8 @@
 //   hard — the proposal is rejected and the model must make another one: past a deadline, two
 //          timed tasks overlapping, a timed task over a usual meal, a rule with a form broken
 //   soft — accepted, but the model is warned and should say it: a day over capacity, a big task
-//          right after a short night, a late evening while short on sleep
+//          right after a short night, a late evening while short on sleep, anything added to the
+//          day of a fixed big event
 import { clock, isWeekend, minutesFrom, weekday, addDays, type LogicalDate } from '../data/time.ts'
 import type { Dataset, RuleForm, Task } from '../data/types.ts'
 import { dayLoad, rhythm, type Capacity } from '../analytics/rhythm.ts'
@@ -113,7 +114,8 @@ export function checkPlan(ds: Dataset, pc: PlanContext, touched: Set<string>, ad
   // A new task that is an existing open one under another wording: plan that one instead.
   // Repeating tasks are left out — another session of a habit is not a copy
   for (const t of mine.filter((x) => added.has(x.id))) {
-    const twin = ds.tasks.find((o) => o.id !== t.id && !added.has(o.id) && open(o) && !o.repeatEvery && sameThing(o.title, t.title))
+    // … unless it lands on the very day the habit is already planned (live run 3.12: a second gym on Monday)
+    const twin = ds.tasks.find((o) => o.id !== t.id && !added.has(o.id) && open(o) && (!o.repeatEvery || (!!t.date && o.date === t.date)) && sameThing(o.title, t.title))
     if (twin) add(hard, 'duplicate', `"${t.title}" looks like the existing task "${twin.title}" (id ${twin.id}, ${twin.date ?? 'inbox'}) — plan that one with move_task instead of adding a copy`, [t.id])
   }
 
@@ -155,7 +157,13 @@ export function checkPlan(ds: Dataset, pc: PlanContext, touched: Set<string>, ad
     const load = dayLoad(ds, day, pc.capacity)
     if (load.load === 'heavy') add(soft, 'overload', `${day} holds ${load.points} points, a normal ${isWeekend(day) ? 'weekend day' : 'workday'} ~${load.cap}`, tasks.filter((t) => touched.has(t.id)).map((t) => t.id))
 
-    const shortNight = pc.lastNightHours !== null && pc.usualSleepHours !== null && pc.lastNightHours <= pc.usualSleepHours - SHORT_NIGHT_H
+    // A fixed big event (an exam, a performance) is the day's whole job: anything else the agent
+    // puts there is a warning — look for another day first (live run 28.11: bike light on exam day)
+    for (const big of timed.filter((x) => x.size === 'big'))
+      for (const t of tasks.filter((x) => x.id !== big.id && touched.has(x.id)))
+        add(soft, 'big day', `"${t.title}" shares ${day} with "${big.title}" at ${big.time} — that day is better kept light`, [t.id])
+
+    const shortNight =pc.lastNightHours !== null && pc.usualSleepHours !== null && pc.lastNightHours <= pc.usualSleepHours - SHORT_NIGHT_H
     if (shortNight && day <= addDays(ds.today, 1))
       for (const t of tasks.filter((x) => x.size === 'big'))
         add(soft, 'after a short night', `"${t.title}" is big, and last night was ${pc.lastNightHours!.toFixed(1)} h against the usual ${pc.usualSleepHours} h`, [t.id])

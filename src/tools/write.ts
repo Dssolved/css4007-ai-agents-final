@@ -6,7 +6,7 @@
 // Deliberately missing (tier "never"): delete a task, let it go, mark it done, edit past days.
 import { addDays, type LogicalDate } from '../data/time.ts'
 import type { TaskSize } from '../data/types.ts'
-import { commit, describe, preview, propose, type Change, type Session } from '../agent/journal.ts'
+import { commit, describe, preview, propose, touches, type Change, type Session } from '../agent/journal.ts'
 import { tierOf } from '../agent/autonomy.ts'
 import { checkPlan } from '../agent/check.ts'
 import type { Tool } from './registry.ts'
@@ -17,6 +17,8 @@ export interface WriteCtx {
 
 const date = (description: string) => ({ type: 'string' as const, format: 'date' as const, description })
 const HHMM = '^([01]\\d|2[0-3]):[0-5]\\d$'
+/** Which of the person's requests this change serves (agent/loop.ts); the tool itself ignores it */
+const REQUEST_ID = { type: 'string' as const, maxLength: 10, description: 'Id from track_request that this change serves' }
 const notPast = (d: LogicalDate | undefined, today: LogicalDate, what: string) => (d && d < today ? `"${what}" is in the past; past days are not changed` : null)
 
 /**
@@ -25,7 +27,12 @@ const notPast = (d: LogicalDate | undefined, today: LogicalDate, what: string) =
  */
 function act(s: Session, change: Change) {
   const { dataset, touched, added } = preview(s, change)
-  const { hard, soft } = checkPlan(dataset, s.plan, touched, added)
+  // Only findings that involve this change: one about an earlier pending item is not this one's
+  // fault (live run 3.12: a warning about the gift on exam day stuck to every later proposal)
+  const own = (f: { taskIds: string[] }) => f.taskIds.includes(touches(change))
+  const all = checkPlan(dataset, s.plan, touched, added)
+  const hard = all.hard.filter(own)
+  const soft = all.soft.filter(own)
   const summary = describe(s.dataset, change)
   if (hard.length)
     return {
@@ -65,6 +72,7 @@ const addTask: Tool<WriteCtx, { title: string; sphere: string; size: TaskSize; d
       date: date('Planned day, YYYY-MM-DD (optional)'),
       time: { type: 'string', pattern: HHMM, description: 'Fixed time HH:MM (optional, needs date)' },
       deadline: date('Must be done by, YYYY-MM-DD (optional)'),
+      request_id: REQUEST_ID,
     },
     required: ['title', 'sphere', 'size'],
     additionalProperties: false,
@@ -99,7 +107,7 @@ const moveTask: Tool<WriteCtx, { task_id: string; to_date: string }> = {
     'Move an open task to another day (today or later). Small moves of small tasks may be applied at once with undo; anything bigger waits for the person. Use task ids from get_plan.',
   parameters: {
     type: 'object',
-    properties: { task_id: { type: 'string', maxLength: 40, description: 'Task id from get_plan' }, to_date: date('New day, YYYY-MM-DD') },
+    properties: { task_id: { type: 'string', maxLength: 40, description: 'Task id from get_plan' }, to_date: date('New day, YYYY-MM-DD'), request_id: REQUEST_ID },
     required: ['task_id', 'to_date'],
     additionalProperties: false,
   },
@@ -126,6 +134,7 @@ const scheduleReminder: Tool<WriteCtx, { text: string; date: string; time: strin
       date: date('Day, YYYY-MM-DD'),
       time: { type: 'string', pattern: HHMM, description: 'Time HH:MM' },
       task_id: { type: 'string', maxLength: 40, description: 'Related task id (optional)' },
+      request_id: REQUEST_ID,
     },
     required: ['text', 'date', 'time'],
     additionalProperties: false,
