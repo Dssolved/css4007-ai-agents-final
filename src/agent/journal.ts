@@ -123,11 +123,8 @@ function applyInverse(ds: Dataset, inv: Inverse) {
 /** The task or reminder a change is about */
 export const touches = (c: Change) => (c.kind === 'add_task' ? c.task.id : c.kind === 'move_task' ? c.taskId : c.reminder.id)
 
-/**
- * The plan as it would be with everything pending plus `change`, on a copy — what the plan check
- * looks at. `touched`: tasks the agent changed in this conversation (applied, waiting, this one)
- */
-export function preview(s: Session, change: Change): { dataset: Dataset; touched: Set<string>; added: Set<string> } {
+/** The plan as it would be if the person ticked everything waiting — a copy */
+export function withPending(s: Session): Dataset {
   const copy = structuredClone(s.dataset)
   for (const p of s.pending)
     try {
@@ -135,6 +132,15 @@ export function preview(s: Session, change: Change): { dataset: Dataset; touched
     } catch {
       // a pending item that no longer fits is skipped at confirmation too
     }
+  return copy
+}
+
+/**
+ * The plan as it would be with everything pending plus `change`, on a copy — what the plan check
+ * looks at. `touched`: tasks the agent changed in this conversation (applied, waiting, this one)
+ */
+export function preview(s: Session, change: Change): { dataset: Dataset; touched: Set<string>; added: Set<string> } {
+  const copy = withPending(s)
   applyChange(copy, change)
   const touched = new Set([...s.journal.filter((e) => !e.undone).map((e) => e.change), ...s.pending.map((p) => p.change), change].map(touches))
   const added = new Set([...s.journal.filter((e) => !e.undone).map((e) => e.change), ...s.pending.map((p) => p.change), change].flatMap((c) => (c.kind === 'add_task' ? [c.task.id] : [])))

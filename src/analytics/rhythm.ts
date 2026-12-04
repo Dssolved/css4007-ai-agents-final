@@ -45,10 +45,13 @@ export interface Capacity {
   weekend_points: number | null
 }
 
-/** Load of a day's open tasks against what a normal day holds (heavy: over a quarter more) */
-export function dayLoad(ds: Dataset, date: LogicalDate, capacity: Capacity) {
+/**
+ * Load of a day's open tasks against what a normal day holds (heavy: over a quarter more).
+ * `factor` scales a normal day for the person's state (agent/check.ts capacityOn)
+ */
+export function dayLoad(ds: Dataset, date: LogicalDate, capacity: Capacity, factor = 1) {
   const points = ds.tasks.filter((x) => x.date === date && !x.doneAt && !x.droppedAt).reduce((s, x) => s + POINTS[x.size], 0)
-  const cap = (isWeekend(date) ? capacity.weekend_points : capacity.workday_points) ?? 4
+  const cap = Math.round(((isWeekend(date) ? capacity.weekend_points : capacity.workday_points) ?? 4) * factor * 10) / 10
   const load: 'heavy' | 'light' | 'normal' = points > cap * 1.25 ? 'heavy' : points < cap * 0.5 ? 'light' : 'normal'
   return { points, cap, load }
 }

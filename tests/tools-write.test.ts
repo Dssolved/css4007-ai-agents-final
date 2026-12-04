@@ -17,9 +17,9 @@ const task = (ctx: WriteCtx, id: string) => ctx.session.dataset.tasks.find((t) =
 
 test('a small move within the limits is done at once, journaled and undoable', () => {
   const ctx = fresh()
-  const r = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-27' }))
+  const r = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-25' }))
   assert.equal(r.status, 'done')
-  assert.equal(task(ctx, 't213').date, '2026-11-27')
+  assert.equal(task(ctx, 't213').date, '2026-11-25')
   assert.equal(task(ctx, 't213').moves, 1)
   assert.equal(task(ctx, 't213').firstDate, '2026-11-28')
   assert.equal(ctx.session.journal[0].how, 'auto')
@@ -111,8 +111,8 @@ test('new tasks and reminders always wait; the checklist applies only what is ti
 
 test('undo out of order is refused when a later change touched the same task', () => {
   const ctx = fresh()
-  const first = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-27' }))
-  const second = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-25' }))
+  const first = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-25' }))
+  const second = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-24' }))
   assert.equal(second.status, 'done')
   const refused = undo(ctx.session, first.journal_id!)
   assert.ok(!refused.ok && /undo j\d+ first/.test(refused.error))

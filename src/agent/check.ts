@@ -7,6 +7,8 @@
 //   soft — accepted, but the model is warned and should say it: a day over capacity, a big task
 //          right after a short night, a late evening while short on sleep, anything added to the
 //          day of a fixed big event
+//
+// How much a day holds is eased by the person's state (capacityOn): after a short night, with debt.
 import { clock, isWeekend, minutesFrom, weekday, addDays, type LogicalDate } from '../data/time.ts'
 import type { Dataset, RuleForm, Task } from '../data/types.ts'
 import { dayLoad, rhythm, type Capacity } from '../analytics/rhythm.ts'
@@ -21,6 +23,10 @@ const SHORT_NIGHT_H = 1
 /** Sleep debt over the last seven nights from which a late evening is warned about */
 const DEBT_H = 3
 const LATE_EVENING = 20 * 60
+/** After a short night today and tomorrow hold this share of a normal day */
+export const SHORT_NIGHT_FACTOR = 0.75
+/** With sleep debt the next seven days hold this share */
+export const DEBT_FACTOR = 0.85
 
 export interface PlanContext {
   capacity: Capacity
@@ -29,6 +35,30 @@ export interface PlanContext {
   usualSleepHours: number | null
   lastNightHours: number | null
   sleepDebtHours: number | null
+}
+
+/** A big task fixed to this day: at a time, or due that very day (an exam, a hand-in) */
+export const bigEvent = (t: Task, day: LogicalDate) => t.size === 'big' && t.date === day && !t.doneAt && !t.droppedAt && (!!t.time || t.deadline === day)
+
+/** Last night was a short one */
+export const shortNight = (pc: PlanContext) => pc.lastNightHours !== null && pc.usualSleepHours !== null && pc.lastNightHours <= pc.usualSleepHours - SHORT_NIGHT_H
+
+/**
+ * How much a day can hold now, given the person's state: a short night eases today and tomorrow,
+ * sleep debt eases the coming week. The reasons are for the person, in plain words
+ */
+export function capacityOn(ds: Dataset, pc: PlanContext, day: LogicalDate) {
+  let factor = 1
+  const why: string[] = []
+  if (shortNight(pc) && day <= addDays(ds.today, 1)) {
+    factor *= SHORT_NIGHT_FACTOR
+    why.push(`last night was ${pc.lastNightHours!.toFixed(1)} h against the usual ${pc.usualSleepHours} h`)
+  }
+  if (pc.sleepDebtHours !== null && pc.sleepDebtHours >= DEBT_H && day <= addDays(ds.today, 6)) {
+    factor *= DEBT_FACTOR
+    why.push(`${pc.sleepDebtHours} h of sleep debt this week`)
+  }
+  return { factor, why }
 }
 
 const mins = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
@@ -88,7 +118,6 @@ function brokenForm(form: RuleForm, tasks: Task[], day: LogicalDate): { message:
   }
 }
 
-/** Check the plan as it would be; only findings that involve a touched task are reported */
 /** Words of a title that carry meaning (3+ letters, lower case) */
 const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3))
 /** Most of the shorter title's words are in the other one */
@@ -151,20 +180,33 @@ export function checkPlan(ds: Dataset, pc: PlanContext, touched: Set<string>, ad
       const closer = ds.profile.rules.find((c) => c.form?.kind === 'free_after' && (!c.form.weekdays || c.form.weekdays.includes(weekday(day))) && mins(c.form.time) <= mins(from))
       if (!closer) continue
       const n = tasks.filter((t) => !t.time && has(t, titleHas))
-      if (n.length) add(hard, r.text, `${n.map((t) => `"${t.title}"`).join(', ')} can only be ${from}–${to}, and on ${weekday(day)} ${day} "${closer.text}" closes that window`, n.map((t) => t.id))
+      if (n.length)
+        add(
+          hard,
+          r.text,
+          `${n.map((t) => `"${t.title}"`).join(', ')} can only be ${from}–${to}, and on ${weekday(day)} ${day} "${closer.text}" closes that window`,
+          n.map((t) => t.id),
+        )
     }
 
-    const load = dayLoad(ds, day, pc.capacity)
-    if (load.load === 'heavy') add(soft, 'overload', `${day} holds ${load.points} points, a normal ${isWeekend(day) ? 'weekend day' : 'workday'} ~${load.cap}`, tasks.filter((t) => touched.has(t.id)).map((t) => t.id))
+    const state = capacityOn(ds, pc, day)
+    const load = dayLoad(ds, day, pc.capacity, state.factor)
+    if (load.load === 'heavy')
+      add(
+        soft,
+        'overload',
+        `${day} holds ${load.points} points, a ${isWeekend(day) ? 'weekend day' : 'workday'} ~${load.cap} for now${state.why.length ? ` (${state.why.join('; ')})` : ''}`,
+        tasks.filter((t) => touched.has(t.id)).map((t) => t.id),
+      )
 
-    // A fixed big event (an exam, a performance) is the day's whole job: anything else the agent
-    // puts there is a warning — look for another day first (live run 28.11: bike light on exam day)
-    for (const big of timed.filter((x) => x.size === 'big'))
+    // A fixed big event (an exam at 19:00, a hand-in due that day) is the day's whole job: anything
+    // else the agent puts there is a warning — look for another day first (live run 28.11: bike
+    // light on exam day)
+    for (const big of tasks.filter((x) => bigEvent(x, day)))
       for (const t of tasks.filter((x) => x.id !== big.id && touched.has(x.id)))
-        add(soft, 'big day', `"${t.title}" shares ${day} with "${big.title}" at ${big.time} — that day is better kept light`, [t.id])
+        add(soft, 'big day', `"${t.title}" shares ${day} with "${big.title}" ${big.time ? `at ${big.time}` : 'due that day'} — that day is better kept light`, [t.id])
 
-    const shortNight =pc.lastNightHours !== null && pc.usualSleepHours !== null && pc.lastNightHours <= pc.usualSleepHours - SHORT_NIGHT_H
-    if (shortNight && day <= addDays(ds.today, 1))
+    if (shortNight(pc) && day <= addDays(ds.today, 1))
       for (const t of tasks.filter((x) => x.size === 'big'))
         add(soft, 'after a short night', `"${t.title}" is big, and last night was ${pc.lastNightHours!.toFixed(1)} h against the usual ${pc.usualSleepHours} h`, [t.id])
 

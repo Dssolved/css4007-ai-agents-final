@@ -20,6 +20,7 @@ import { callTool, specOf, toolMessage, type Tool, type ToolOutcome } from '../t
 import { READ_TOOLS, type ReadCtx } from '../tools/read.ts'
 import { WRITE_TOOLS, type WriteCtx } from '../tools/write.ts'
 import { NOTE_TOOLS } from '../tools/notes.ts'
+import { balanceOf, DAY_TOOLS } from '../tools/day.ts'
 import { confirm, startSession, type Session } from './journal.ts'
 
 export const MAX_REQUESTS = 12
@@ -67,6 +68,8 @@ export interface Conversation {
   calls: CallLog[]
   /** Write calls already made: key → what happened */
   tried: Map<string, string>
+  /** week_balance was looked at: finish nudges once while days stay too full (MORNING, Week 14) */
+  balance?: 'looked' | 'nudged'
 }
 
 export type StopReason = 'finished' | 'unfinished' | 'repeating' | 'no_finish' | 'round_limit'
@@ -204,13 +207,26 @@ const finish: Tool<LoopCtx, { reply: string }> = {
         open: open.map((r) => ({ request_id: r.id, text: r.text, planned: `${r.changes.length} of ${r.times}`, refused_so_far: r.refused })),
         note: 'Each of these needs a change that is done or waiting, or close_request with an honest reason. A rejected proposal does not count.',
       }
+    // Asked to lighten the week: once, the days still too full come back — move something or say why
+    if (conv.balance === 'looked') {
+      const b = balanceOf(conv.session)
+      if (b.too_full.length || b.keep_light.length) {
+        conv.balance = 'nudged'
+        return {
+          status: 'refused',
+          still_too_full: b.days.filter((d) => b.too_full.includes(d.date)).map((d) => `${d.date} ${d.weekday}: ${d.points} points, ~${d.capacity_now} for now`),
+          still_crowding_a_big_day: b.days.filter((d) => b.keep_light.includes(d.date)).map((d) => `${d.date} ${d.weekday}: ${d.big_event} with ${d.tasks.length - 1} more`),
+          note: 'Move something off these days (find_room, within_days 14 if the week has no room, then move_task) — or keep them and say why in your reply. Next time finish is accepted either way.',
+        }
+      }
+    }
     ctx.finish = { reply: a.reply }
     return { status: 'finished' }
   },
 }
 
 export const LOOP_TOOLS = [trackRequest, closeRequest, finish] as Tool<LoopCtx>[]
-export const AGENT_TOOLS = [...READ_TOOLS, ...WRITE_TOOLS, ...NOTE_TOOLS, ...LOOP_TOOLS] as Tool<LoopCtx>[]
+export const AGENT_TOOLS = [...READ_TOOLS, ...DAY_TOOLS, ...WRITE_TOOLS, ...NOTE_TOOLS, ...LOOP_TOOLS] as Tool<LoopCtx>[]
 
 // ── the loop ────────────────────────────────────────────────────────────────────────────────────
 
@@ -280,6 +296,7 @@ export async function runTurn(client: ModelClient, conv: Conversation, userMessa
     for (const call of reply.toolCalls) {
       const problem = preflight(conv, call)
       const o: ToolOutcome = problem ? { ok: false, name: call.name, args: call.arguments, kind: 'invalid_args', error: problem } : callTool(AGENT_TOOLS, call, ctx)
+      if (call.name === 'week_balance' && !conv.balance) conv.balance = 'looked'
       if (problem?.startsWith('you already made')) repeats++
       else if (WRITES.has(call.name)) afterWrite(conv, call, o)
       const status = o.ok ? (o.result as { status?: string }).status : undefined

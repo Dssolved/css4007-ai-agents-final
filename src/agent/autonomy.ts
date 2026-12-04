@@ -8,6 +8,7 @@
 // Everything else asks. Each failed condition becomes a reason the person sees next to the item.
 import { daysBetween, isWeekend } from '../data/time.ts'
 import { dayLoad } from '../analytics/rhythm.ts'
+import { capacityOn } from './check.ts'
 import { UNTRUSTED_REASON, type Change, type Session } from './journal.ts'
 
 export const AUTO_MOVE = {
@@ -34,6 +35,6 @@ export function tierOf(s: Session, c: Change): Tier {
   if (t.deadline && c.to > t.deadline) reasons.push(`after its deadline ${t.deadline}`)
   if (t.time) reasons.push(`it has a fixed time (${t.time})`)
   if ((AUTO_MOVE.peopleSpheres as readonly string[]).includes(t.sphere)) reasons.push('it involves other people')
-  if (dayLoad({ ...ds, tasks: [...ds.tasks, { ...t, date: c.to }].filter((x) => x !== t) }, c.to, s.plan.capacity).load === 'heavy') reasons.push(`${c.to} would be heavy`)
+  if (dayLoad({ ...ds, tasks: [...ds.tasks, { ...t, date: c.to }].filter((x) => x !== t) }, c.to, s.plan.capacity, capacityOn(ds, s.plan, c.to).factor).load === 'heavy') reasons.push(`${c.to} would be heavy`)
   return reasons.length ? { tier: 'ask', reasons } : { tier: 'auto' }
 }

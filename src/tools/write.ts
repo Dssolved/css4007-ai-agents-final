@@ -25,14 +25,20 @@ const notPast = (d: LogicalDate | undefined, today: LogicalDate, what: string) =
  * Check the plan as it would be, then decide the tier and act; this is what the model gets back.
  * A hard finding rejects the change before anyone sees it; soft ones travel with the result.
  */
-function act(s: Session, change: Change) {
+/**
+ * The plan check for one change, on the plan as it would be with everything pending. Only
+ * findings that involve this change: one about an earlier pending item is not this one's fault
+ * (live run 3.12: a warning about the gift on exam day stuck to every later proposal)
+ */
+export function checkChange(s: Session, change: Change) {
   const { dataset, touched, added } = preview(s, change)
-  // Only findings that involve this change: one about an earlier pending item is not this one's
-  // fault (live run 3.12: a warning about the gift on exam day stuck to every later proposal)
   const own = (f: { taskIds: string[] }) => f.taskIds.includes(touches(change))
   const all = checkPlan(dataset, s.plan, touched, added)
-  const hard = all.hard.filter(own)
-  const soft = all.soft.filter(own)
+  return { hard: all.hard.filter(own), soft: all.soft.filter(own), dataset }
+}
+
+function act(s: Session, change: Change) {
+  const { hard, soft } = checkChange(s, change)
   const summary = describe(s.dataset, change)
   if (hard.length)
     return {
