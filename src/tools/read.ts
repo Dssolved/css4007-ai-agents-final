@@ -5,6 +5,7 @@
 import { addDays, clock, clockOf, daysBetween, minutesFrom, weekday, type LogicalDate } from '../data/time.ts'
 import type { Dataset, Day, Task } from '../data/types.ts'
 import { rhythm } from '../analytics/rhythm.ts'
+import { changeOf, commonChange } from '../analytics/change.ts'
 import type { Tool } from './registry.ts'
 
 export interface ReadCtx {
@@ -170,10 +171,33 @@ export const METRICS: Record<string, { unit: 'time' | 'hours' | 'level' | 'minut
   tasks_done_points: { unit: 'points', of: (d, ds) => (tasksOf(ds, d.date).length || d.date < ds.today ? tasksOf(ds, d.date).filter((t) => t.doneAt).reduce((s, t) => s + POINTS[t.size], 0) : null) },
 }
 
+/** How a metric's value is shown: clock time HH:MM, hours with one decimal, levels with two */
+export const fmtOf = (metric: string) => {
+  const u = METRICS[metric].unit
+  return (v: number) => (u === 'time' ? clock(v) : u === 'hours' ? r1(v) : u === 'level' ? r2(v) : Math.round(v))
+}
+
 function quantile(sorted: number[], q: number) {
   const i = (sorted.length - 1) * q
   const lo = Math.floor(i)
   return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (i - lo)
+}
+
+/**
+ * A window that a change falls into mixes the old life and the new: say so, and say which windows
+ * to use instead. A change in life (several metrics) counts first — a metric's own change within a
+ * week of it is part of it, and two different days would only contradict each other; then the
+ * metric's own strong change. A window that holds fewer than MIX_MIN days on one side is fine
+ */
+const MIX_MIN = 3
+function mixes(ds: Dataset, metric: string, from: LogicalDate, until: LogicalDate) {
+  const own = changeOf(ds, metric)
+  const life = commonChange(ds)
+  const at = life && !(own?.strong && Math.abs(daysBetween(life.from, own.from)) > 7) ? life.from : own?.strong ? own.from : null
+  if (!at || daysBetween(from, at) < MIX_MIN || daysBetween(at, until) + 1 < MIX_MIN) return {}
+  return {
+    warning: `This window mixes ${daysBetween(from, at)} days before and ${daysBetween(at, until) + 1} days after a change around ${at}${own?.strong ? ` (${metric}: ${own.before.median} before, ${own.after.median} after)` : ''}. For "usual", end the window on ${addDays(at, -1)} (until); for "lately", start it on ${at}.`,
+  }
 }
 
 /** The person's own usual value of a metric over the last `days` days up to `until` */
@@ -186,8 +210,9 @@ export function baseline(ds: Dataset, metric: string, days: number, until = ds.t
     .filter((v): v is number => v !== null && Number.isFinite(v))
     .sort((a, b) => a - b)
   if (!values.length) return { metric, from, to: until, days_with_data: 0, of_days: days, median: null }
-  const fmt = (v: number) => (m.unit === 'time' ? clock(v) : m.unit === 'hours' ? r1(v) : m.unit === 'level' ? r2(v) : Math.round(v))
+  const fmt = fmtOf(metric)
   return {
+    ...mixes(ds, metric, from, until),
     metric,
     from,
     to: until,
@@ -201,7 +226,7 @@ export function baseline(ds: Dataset, metric: string, days: number, until = ds.t
 const getBaseline: Tool<ReadCtx, { metric: string; days: number; until?: string }> = {
   name: 'get_baseline',
   description:
-    "The person's own usual value of a metric: the median and the usual range (middle half) over the last N days, counted only over days that have this data. Compare with the person's own usual, never with general norms. Clock times are HH:MM.",
+    "The person's own usual value of a metric: the median and the usual range (middle half) over the last N days up to \"until\", counted only over days that have this data. Compare with the person's own usual, never with general norms. If the window mixes days before and after a change, the result says so and which window to take instead. Clock times are HH:MM.",
   parameters: {
     type: 'object',
     properties: {
@@ -217,6 +242,32 @@ const getBaseline: Tool<ReadCtx, { metric: string; days: number; until?: string 
   run: ({ metric, days, until }, { dataset }) => baseline(dataset, metric, days, until),
 }
 
+const findChange: Tool<ReadCtx, { metric?: string; days_back?: number }> = {
+  name: 'find_change',
+  description:
+    'Where the person’s "usual" ends: the day a metric moved to a new level over the last N days (default 60), with the usual before it and the level after it; without "metric" — every metric, plus the day several of them moved together (a change in life). Before comparing "lately" with "usual", look here: take "usual" from BEFORE the change (get_baseline with until = the day before it), not across it.',
+  parameters: {
+    type: 'object',
+    properties: {
+      metric: { type: 'string', enum: Object.keys(METRICS), description: 'One metric (default: all)' },
+      days_back: { type: 'integer', minimum: 28, maximum: 90, description: 'How far back to look (default 60)' },
+    },
+    additionalProperties: false,
+  },
+  permission: 'read',
+  run: ({ metric, days_back }, { dataset }) => {
+    const n = days_back ?? 60
+    const all = (metric ? [metric] : Object.keys(METRICS)).map((k) => changeOf(dataset, k, n)).filter((c) => c !== null)
+    const life = metric ? null : commonChange(dataset, n)
+    return {
+      changes: all.filter((c) => c.strong),
+      no_clear_change: all.filter((c) => !c.strong).map((c) => c.metric),
+      ...(metric ? {} : { change_in_life: life ?? 'none: no several metrics moved around the same days' }),
+      how_to_compare: life || all.some((c) => c.strong) ? 'usual = get_baseline with until = the day before the change; lately = from the change on. Name the day of the change to the person.' : 'No change: a usual window up to today is fine.',
+    }
+  },
+}
+
 const getRhythm: Tool<ReadCtx, Record<string, never>> = {
   name: 'get_rhythm',
   description:
@@ -226,4 +277,4 @@ const getRhythm: Tool<ReadCtx, Record<string, never>> = {
   run: (_args, { dataset }) => rhythm(dataset),
 }
 
-export const READ_TOOLS = [getRhythm, getDays, getSleep, getPlan, getBaseline] as Tool<ReadCtx>[]
+export const READ_TOOLS = [getRhythm, getDays, getSleep, getPlan, getBaseline, findChange] as Tool<ReadCtx>[]
