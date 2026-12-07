@@ -12,6 +12,7 @@ import { createClient, type ModelClient } from '../llm/client.ts'
 import { ModelError } from '../llm/types.ts'
 import { checklist, type Session } from '../agent/journal.ts'
 import { formatReport, runTurn, startConversation, type CallLog, type Conversation, type TurnResult } from '../agent/loop.ts'
+import type { Limits } from '../agent/limits.ts'
 import { systemPrompt } from './ask.ts'
 
 export const PLANNING = [
@@ -35,10 +36,10 @@ export interface Turn extends TurnResult {
   conv: Conversation
 }
 
-export async function planWeek(client: ModelClient, ds: Dataset, message: string, maxRounds = 12, log = console.log): Promise<Turn> {
+export async function planWeek(client: ModelClient, ds: Dataset, message: string, limits: number | Partial<Limits> = 12, log = console.log): Promise<Turn> {
   const conv = startConversation(ds, `${systemPrompt(ds)}
 ${PLANNING}`)
-  const t = await runTurn(client, conv, message, maxRounds, log)
+  const t = await runTurn(client, conv, message, limits, log)
   return { ...t, answer: t.reply, session: conv.session, calls: conv.calls, conv }
 }
 

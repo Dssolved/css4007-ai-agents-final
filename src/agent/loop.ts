@@ -13,9 +13,18 @@
 //   repeating   — the model retried a change it had already made or been refused, MAX_REPEATS times
 //   no_finish   — the model stopped calling tools twice without `finish`; its text is the reply
 //   round_limit — maxRounds model calls in this turn
+// Week 15 adds limits (`limits.ts`) and failure handling:
+//   call_limit  — maxCalls tool calls in this turn
+//   budget      — the next model call would go over the conversation's tokens (or dollars)
+//   model_error — the model call failed after the client's own retries; nothing done so far is
+//                 lost, and `resumeTurn` continues the same turn
+// A tool that fails maxToolFailures times in a turn is closed for the rest of it, and tool calls
+// past maxCallsPerRound in one reply are answered "not run". Every step goes to `conv.trace`.
 import type { Dataset } from '../data/types.ts'
 import type { ModelClient } from '../llm/client.ts'
-import type { Message, ToolCall } from '../llm/types.ts'
+import { ModelError, type Message, type ToolCall } from '../llm/types.ts'
+import { addUsage, costOf, limitsOf, nothingSpent, overBudget, type Limits, type Spent } from './limits.ts'
+import { decisionOf, type TraceStep } from './trace.ts'
 import { callTool, specOf, toolMessage, type Tool, type ToolOutcome } from '../tools/registry.ts'
 import { READ_TOOLS, type ReadCtx } from '../tools/read.ts'
 import { WRITE_TOOLS, type WriteCtx } from '../tools/write.ts'
@@ -70,22 +79,34 @@ export interface Conversation {
   tried: Map<string, string>
   /** week_balance was looked at: finish nudges once while days stay too full (MORNING, Week 14) */
   balance?: 'looked' | 'nudged'
+  /** Every step of every turn (Week 15) */
+  trace: TraceStep[]
+  /** Spent over the whole conversation */
+  spent: Spent
+  /** Input tokens of the last model call: the next one costs at least that */
+  lastInput: number
+  turns: number
 }
 
-export type StopReason = 'finished' | 'unfinished' | 'repeating' | 'no_finish' | 'round_limit'
+export type StopReason = 'finished' | 'unfinished' | 'repeating' | 'no_finish' | 'round_limit' | 'call_limit' | 'budget' | 'model_error'
 
 export interface TurnResult {
   stop: StopReason
   reply: string | null
   report: RequestReport[]
+  /** Model calls made in this turn */
   rounds: number
+  /** Which limit, or the model error */
+  detail?: string
+  /** Spent in this turn */
+  spent: Spent
 }
 
 type LoopCtx = ReadCtx & WriteCtx & { conv: Conversation; finish?: { reply: string } }
 
 export function startConversation(ds: Dataset, system: string): Conversation {
   const session = startSession(ds)
-  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map() }
+  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map(), trace: [], spent: nothingSpent(), lastInput: 0, turns: 0 }
 }
 
 // ── the person's requests ───────────────────────────────────────────────────────────────────────
@@ -266,57 +287,124 @@ function afterWrite(conv: Conversation, call: ToolCall, o: ToolOutcome) {
 }
 
 /**
- * One turn: the person's message, then rounds until a stop condition. `log` gets one line per
- * tool call (the demos print it; tests pass a no-op).
+ * One turn: the person's message, then rounds until a stop condition. `limits` — a number is the
+ * round limit (as before Week 15), otherwise any of `Limits`. `log` gets one line per tool call
+ * (the demos print it; tests pass a no-op).
  */
-export async function runTurn(client: ModelClient, conv: Conversation, userMessage: string, maxRounds = 12, log: (line: string) => void = () => {}): Promise<TurnResult> {
+export async function runTurn(client: ModelClient, conv: Conversation, userMessage: string, limits: number | Partial<Limits> = {}, log: (line: string) => void = () => {}): Promise<TurnResult> {
   conv.messages.push({ role: 'user', content: userMessage })
+  conv.trace.push({ t: 'turn', turn: ++conv.turns, message: userMessage })
+  return drive(client, conv, limitsOf(limits), log)
+}
+
+/**
+ * Continue the last turn without a new message — after `model_error` (the provider was down), or
+ * after `budget` with a larger budget. The requests, the journal and the checklist are as they
+ * were; the model sees the same history.
+ */
+export async function resumeTurn(client: ModelClient, conv: Conversation, limits: number | Partial<Limits> = {}, log: (line: string) => void = () => {}): Promise<TurnResult> {
+  if (!conv.turns) throw new Error('nothing to resume: no turn was started')
+  conv.trace.push({ t: 'app', turn: conv.turns, round: 0, note: 'turn resumed' })
+  return drive(client, conv, limitsOf(limits), log)
+}
+
+const minus = (a: Spent, b: Spent): Spent => ({ inputTokens: a.inputTokens - b.inputTokens, outputTokens: a.outputTokens - b.outputTokens, modelCalls: a.modelCalls - b.modelCalls, toolCalls: a.toolCalls - b.toolCalls })
+
+async function drive(client: ModelClient, conv: Conversation, l: Limits, log: (line: string) => void): Promise<TurnResult> {
   const tools = AGENT_TOOLS.map(specOf)
+  const turn = conv.turns
+  const before = { ...conv.spent }
   let refused = 0
   let repeats = 0
   let silent = 0
-  const end = (stop: StopReason, reply: string | null, rounds: number): TurnResult => ({ stop, reply, report: requestReport(conv), rounds })
+  let calls = 0
+  const failures = new Map<string, number>()
+  const end = (stop: StopReason, reply: string | null, rounds: number, detail?: string): TurnResult => {
+    conv.trace.push({ t: 'stop', turn, round: rounds, stop, ...(detail ? { detail } : {}), spent: { ...conv.spent }, cost: costOf(conv.spent, l.price) })
+    if (stop !== 'finished') log(`  [${stop}]${detail ? ' ' + detail : ''}`)
+    return { stop, reply, report: requestReport(conv), rounds, ...(detail ? { detail } : {}), spent: minus(conv.spent, before) }
+  }
+  const tell = (round: number, content: string) => {
+    conv.messages.push({ role: 'user', content: `(from the app, not the person) ${content}` })
+    conv.trace.push({ t: 'app', turn, round, note: content })
+  }
 
-  for (let round = 1; round <= maxRounds; round++) {
-    const reply = await client.complete(conv.messages, tools)
+  for (let round = 1; round <= l.maxRounds; round++) {
+    const over = overBudget(conv.spent, conv.lastInput, l)
+    if (over) return end('budget', null, round - 1, over)
+
+    const t0 = Date.now()
+    let reply
+    try {
+      reply = await client.complete(conv.messages, tools)
+    } catch (e) {
+      if (!(e instanceof ModelError)) throw e
+      conv.trace.push({ t: 'error', turn, round, kind: e.kind, message: e.message })
+      return end('model_error', null, round, `${e.kind}: ${e.message.split('\n')[0].slice(0, 160)}`)
+    }
+    addUsage(conv.spent, reply.usage)
+    conv.lastInput = reply.usage.inputTokens
+    conv.trace.push({ t: 'model', turn, round, ms: Date.now() - t0, tokensIn: reply.usage.inputTokens, tokensOut: reply.usage.outputTokens, finish: reply.finishReason, text: reply.text, calls: reply.toolCalls.map((c) => c.name) })
     conv.messages.push({ role: 'assistant', content: reply.text, toolCalls: reply.toolCalls })
 
     if (!reply.toolCalls.length) {
       // Talking without finish: once it is a nudge, twice it is the end of the turn
       if (++silent >= 2) return end('no_finish', reply.text, round)
       const open = unresolved(conv)
-      conv.messages.push({
-        role: 'user',
-        content: `(from the app, not the person) Call finish with your reply.${open.length ? ` Still without an outcome: ${open.map((r) => `${r.id} "${r.text}"`).join(', ')} — plan or close them first.` : ''}${conv.requests.length ? '' : ' Track the requests first (track_request).'}`,
-      })
+      tell(
+        round,
+        `Call finish with your reply.${open.length ? ` Still without an outcome: ${open.map((r) => `${r.id} "${r.text}"`).join(', ')} — plan or close them first.` : ''}${conv.requests.length ? '' : ' Track the requests first (track_request).'}`,
+      )
       continue
     }
 
     const ctx: LoopCtx = { dataset: conv.session.dataset, session: conv.session, conv }
-    for (const call of reply.toolCalls) {
-      const problem = preflight(conv, call)
-      const o: ToolOutcome = problem ? { ok: false, name: call.name, args: call.arguments, kind: 'invalid_args', error: problem } : callTool(AGENT_TOOLS, call, ctx)
-      if (call.name === 'week_balance' && !conv.balance) conv.balance = 'looked'
+    reply.toolCalls.forEach((call, k) => {
+      const t1 = Date.now()
+      const blocked =
+        k >= l.maxCallsPerRound
+          ? `not run: at most ${l.maxCallsPerRound} tool calls in one reply`
+          : calls >= l.maxCalls
+            ? `not run: the limit of ${l.maxCalls} tool calls in this turn is reached`
+            : (failures.get(call.name) ?? 0) >= l.maxToolFailures
+              ? `not run: ${call.name} failed ${l.maxToolFailures} times in this turn and is closed until the next one. Do without it, or finish and say what you could not do.`
+              : null
+      const problem = blocked ? null : preflight(conv, call)
+      const o: ToolOutcome = blocked
+        ? { ok: false, name: call.name, args: call.arguments, kind: 'blocked', error: blocked }
+        : problem
+          ? { ok: false, name: call.name, args: call.arguments, kind: 'invalid_args', error: problem }
+          : callTool(AGENT_TOOLS, call, ctx)
+      if (!blocked) {
+        calls++
+        conv.spent.toolCalls++
+      }
+      if (call.name === 'week_balance' && !conv.balance && o.ok) conv.balance = 'looked'
       if (problem?.startsWith('you already made')) repeats++
-      else if (WRITES.has(call.name)) afterWrite(conv, call, o)
+      else if (!blocked) {
+        if (WRITES.has(call.name)) afterWrite(conv, call, o)
+        if (!o.ok) failures.set(call.name, (failures.get(call.name) ?? 0) + 1)
+      }
       const status = o.ok ? (o.result as { status?: string }).status : undefined
       if (call.name === 'finish' && status === 'refused') refused++
       conv.calls.push({ round, name: call.name, args: call.arguments, ok: o.ok, ...(status ? { status } : {}), ...(!o.ok ? { error: o.error } : {}) })
+      conv.trace.push({ t: 'tool', turn, round, name: call.name, args: call.arguments, ms: Date.now() - t1, ok: o.ok, decided: o.ok ? decisionOf(true, o.result) : `${o.kind}: ${o.error}` })
       log(`  ${round}. ${o.ok ? '✓' : '✗'} ${call.name}(${JSON.stringify(call.arguments)})${status ? ' → ' + status : ''}${o.ok ? '' : ' → ' + o.error}`)
       conv.messages.push({ role: 'tool', toolCallId: call.id, content: toolMessage(o) })
-    }
+    })
     if (ctx.finish) return end('finished', ctx.finish.reply, round)
     if (refused >= MAX_REFUSED) return end('unfinished', reply.text, round)
     if (repeats >= MAX_REPEATS) return end('repeating', reply.text, round)
+    if (calls >= l.maxCalls) return end('call_limit', reply.text, round, `${calls} tool calls`)
   }
-  return end('round_limit', null, maxRounds)
+  return end('round_limit', null, l.maxRounds, `${l.maxRounds} model calls`)
 }
 
 /**
  * The person answers the checklist: ticked items are applied, unticked ones are a "no". The model
  * hears what happened (and the person's words, if any) and re-plans what was refused.
  */
-export async function answerChecklist(client: ModelClient, conv: Conversation, ticked: string[], words = '', maxRounds = 12, log?: (line: string) => void) {
+export async function answerChecklist(client: ModelClient, conv: Conversation, ticked: string[], words = '', limits: number | Partial<Limits> = {}, log?: (line: string) => void) {
   const { applied, skipped, dropped } = confirm(conv.session, ticked)
   for (const e of applied) {
     const l = conv.links.find((x) => x.ref === e.proposal)
@@ -338,5 +426,5 @@ export async function answerChecklist(client: ModelClient, conv: Conversation, t
   ]
     .filter(Boolean)
     .join('\n')
-  return { applied, dropped, skipped, turn: await runTurn(client, conv, message, maxRounds, log) }
+  return { applied, dropped, skipped, turn: await runTurn(client, conv, message, limits, log) }
 }

@@ -20,7 +20,7 @@ export const specOf = <Ctx>(t: Tool<Ctx>): ToolSpec => ({ name: t.name, descript
 
 export type ToolOutcome =
   | { ok: true; name: string; args: unknown; result: unknown }
-  | { ok: false; name: string; args: unknown; error: string; kind: 'unknown_tool' | 'invalid_args' | 'failed' }
+  | { ok: false; name: string; args: unknown; error: string; kind: 'unknown_tool' | 'invalid_args' | 'failed' | 'blocked' }
 
 export function callTool<Ctx>(tools: Tool<Ctx>[], call: ToolCall, ctx: Ctx): ToolOutcome {
   const tool = tools.find((t) => t.name === call.name)
