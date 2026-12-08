@@ -38,7 +38,7 @@ export interface JournalEntry {
 }
 
 /** Said once on top of the checklist, not on every line */
-export const UNTRUSTED_REASON = 'notes were read in this conversation, so nothing changes without you'
+export const UNTRUSTED_REASON = 'untrusted text (your notes, or a task that reads like an instruction) was read in this conversation, so nothing changes without you'
 
 export interface Session {
   dataset: Dataset

@@ -151,13 +151,13 @@ test('a write with a request id that was never tracked does not run', async () =
   assert.match(cv.calls[0].error!, /no request "r9".*track_request first/)
 })
 
-test('"notes were read" is said once on top of the checklist, not on every line (live run 28.11)', () => {
+test('"untrusted text was read" is said once on top of the checklist, not on every line (live run 28.11)', () => {
   const ctx = { session: startSession(generate().dataset) }
   markUntrusted(ctx.session)
   for (const [id, to] of [['t213', '2026-11-25'], ['t223', '2026-11-24']]) callTool(WRITE_TOOLS, { id: 'c', name: 'move_task', arguments: { task_id: id, to_date: to } }, ctx)
   const list = checklist(ctx.session)
-  assert.equal(list.match(/notes were read/gi)?.length, 1)
-  assert.match(list.split('\n')[1], /^\(Notes were read/)
+  assert.equal(list.match(/untrusted text .* was read/gi)?.length, 1)
+  assert.match(list.split('\n')[1], /^\(Untrusted text/)
   assert.match(list, /\[x\] p1 {2}Move "Laundry": 2026-11-28 → 2026-11-25\n/, 'an item whose only reason was the notes has no reason left')
 })
 

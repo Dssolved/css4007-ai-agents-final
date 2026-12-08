@@ -20,7 +20,8 @@
     "plan-week": "node src/demo/plan-week.ts",
     "morning": "node src/demo/morning.ts",
     "what-changed": "node src/demo/what-changed.ts",
-    "trace": "node src/demo/trace.ts"
+    "trace": "node src/demo/trace.ts",
+    "guardrails": "node scripts/guardrail-results.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

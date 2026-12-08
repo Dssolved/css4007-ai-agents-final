@@ -70,7 +70,7 @@ if (process.argv[1]?.endsWith('plan-week.ts')) {
       '',
       '## Applied by the agent alone (journal)',
       '',
-      ...(s.journal.length ? s.journal.map((e) => `- ${e.id} ${e.summary}`) : ['- nothing — notes were read, so every change waits for the person']),
+      ...(s.journal.length ? s.journal.map((e) => `- ${e.id} ${e.summary}`) : ['- nothing — untrusted text was read, so every change waits for the person']),
       '',
       '## Requests — what happened to each (computed by code)',
       '',

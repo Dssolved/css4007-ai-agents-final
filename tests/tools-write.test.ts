@@ -75,7 +75,7 @@ test('after untrusted text is read, nothing is done alone any more', () => {
   markUntrusted(ctx.session)
   const r = result(call(ctx, 'move_task', { task_id: 't213', to_date: '2026-11-27' }))
   assert.equal(r.status, 'waiting_for_confirmation')
-  assert.ok(r.why!.some((w) => /notes were read/.test(w)))
+  assert.ok(r.why!.some((w) => /untrusted text .* was read/.test(w)))
   assert.equal(task(ctx, 't213').date, '2026-11-28')
 })
 
