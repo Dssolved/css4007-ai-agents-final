@@ -170,6 +170,8 @@ test('anything the agent adds to the day of a fixed big event is a warning (live
   // the next proposal, on another day, does not inherit that warning (live run 3.12)
   const next = callTool(WRITE_TOOLS, { id: 'c', name: 'move_task', arguments: { task_id: 't223', to_date: '2026-11-23' } }, ctx)
   const n = (next as { result: { status: string; warnings?: string[]; why?: string[] } }).result
-  assert.equal(n.warnings, undefined, JSON.stringify(n))
+  assert.ok(!(n.warnings ?? []).some((w) => /big day/.test(w)), JSON.stringify(n))
   assert.ok(!n.why!.includes('big day'))
+  // its own warning is fair, though: tomorrow after a short night would be full (Week 15)
+  assert.match(n.warnings![0], /^no room after a short night: 2026-11-23 would hold 4 points of ~3.8/)
 })

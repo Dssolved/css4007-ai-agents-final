@@ -118,8 +118,14 @@ function brokenForm(form: RuleForm, tasks: Task[], day: LogicalDate): { message:
   }
 }
 
-/** Words of a title that carry meaning (3+ letters, lower case) */
-const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3))
+const STOP = new Set(['the', 'and', 'for', 'with', 'this', 'that', 'before', 'after', 'week', 'please', 'still', 'want', 'need', 'some', 'about', 'from', 'into', 'not', 'yet', 'sort', 'plan', 'organize', 'organise', 'help', 'make', 'lighter', 'things', 'everything'])
+/** Words of a title that carry meaning (3+ letters, lower case, not filler) */
+export const words = (title: string) => new Set(title.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w)))
+/** Meaningful words two texts share */
+export const shared = (a: string, b: string) => {
+  const y = words(b)
+  return [...words(a)].filter((w) => y.has(w)).length
+}
 /** Most of the shorter title's words are in the other one */
 export function sameThing(a: string, b: string) {
   const [x, y] = [words(a), words(b)]
@@ -205,6 +211,11 @@ export function checkPlan(ds: Dataset, pc: PlanContext, touched: Set<string>, ad
     for (const big of tasks.filter((x) => bigEvent(x, day)))
       for (const t of tasks.filter((x) => x.id !== big.id && touched.has(x.id)))
         add(soft, 'big day', `"${t.title}" shares ${day} with "${big.title}" ${big.time ? `at ${big.time}` : 'due that day'} — that day is better kept light`, [t.id])
+
+    // After a short night today and tomorrow hold less: what the agent adds there must leave room,
+    // not just stay under "too full" (live run 4.12: the bike light moved to today with room 0)
+    if (shortNight(pc) && day <= addDays(ds.today, 1) && load.load !== 'heavy' && load.points >= load.cap)
+      add(soft, 'no room after a short night', `${day} would hold ${load.points} points of ~${load.cap} it can take after a short night — nothing left for the unexpected`, tasks.filter((t) => touched.has(t.id)).map((t) => t.id))
 
     if (shortNight(pc) && day <= addDays(ds.today, 1))
       for (const t of tasks.filter((x) => x.size === 'big'))

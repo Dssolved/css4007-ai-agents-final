@@ -124,6 +124,9 @@ const moveTask: Tool<WriteCtx, { task_id: string; to_date: string }> = {
     if (!t) return `there is no task "${a.task_id}"`
     if (t.doneAt || t.droppedAt) return `"${t.title}" is already closed`
     if (t.date === a.to_date) return `"${t.title}" is already on ${a.to_date}`
+    // Two waiting moves of one task cannot both be ticked (live run 7.12: the gym went to Wed, Fri and Sat at once)
+    const waiting = session.pending.find((p) => p.change.kind === 'move_task' && p.change.taskId === t.id)
+    if (waiting) return `"${t.title}" already has a change waiting for the person (${waiting.id}: ${waiting.summary}). One change per task; for a habit wanted more often, add_task another session of it`
     if (a.to_date > addDays(ds.today, 60)) return '"to_date" may be at most 60 days ahead'
     return notPast(a.to_date, ds.today, 'to_date')
   },

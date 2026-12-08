@@ -79,7 +79,7 @@ test('find_room: only days that keep every rule and still have room; honest when
   const fridge = day(ctx, 'find_room', { task_id: 't221' })
   assert.deepEqual(
     fridge.fits.map((f: { date: string }) => f.date),
-    ['2026-11-29', '2026-11-22'],
+    ['2026-11-29'],
   )
   assert.ok(fridge.fits.every((f: { room_left: number }) => f.room_left >= 0))
   assert.deepEqual(
@@ -89,6 +89,8 @@ test('find_room: only days that keep every rule and still have room; honest when
   const warned = Object.fromEntries(fridge.with_warnings.map((x: { date: string; warnings: string[] }) => [x.date, x.warnings.join(' | ')]))
   assert.match(warned['2026-11-26'], /^big day: .*Exam/)
   assert.match(warned['2026-11-27'], /^big day: .*Hand in the client project" due that day/)
+  // today after a short night: it would fit, but leave nothing (Week 15; live run 4.12: the bike light)
+  assert.match(warned['2026-11-22'], /^no room after a short night: 2026-11-22 would hold/)
 
   const passport = day(ctx, 'find_room', { task_id: 't219' })
   assert.deepEqual(passport.fits, [])
@@ -138,7 +140,9 @@ test('the morning in two turns of one conversation: today is answered, the week 
     [{ name: 'finish', arguments: { reply: 'Moved the bike light to next Sunday.' } }],
     // nudged once: Wednesday is still too full, Thursday crowds the exam (Monday is fine without the bike light)
     [{ name: 'move_task', arguments: { task_id: 't219', to_date: '2026-11-30', request_id: 'r2' } }],
-    [{ name: 'finish', arguments: { reply: 'Bike light to Sunday, passport to next Monday; Monday and the exam day stay as they are — the sync and the bank call are fixed.' } }],
+    // keeps the exam day crowded without naming it: asked once more (Week 15)
+    [{ name: 'finish', arguments: { reply: 'Bike light to Sunday, passport to next Monday.' } }],
+    [{ name: 'finish', arguments: { reply: 'Bike light to Sunday, passport to next Monday; Thursday, your exam day, stays as it is — the sync and the bank call are fixed.' } }],
   ]
   let i = 0
   const model: ModelClient = {
@@ -164,11 +168,13 @@ test('the morning in two turns of one conversation: today is answered, the week 
 
   // the first finish after week_balance came back with the days still too full (pending counted in)
   const nudge = conv.calls.filter((c) => c.name === 'finish' && c.status === 'refused')
-  assert.equal(nudge.length, 1)
-  const said = JSON.parse(String(conv.messages.filter((m) => m.role === 'tool').at(-3)!.content))
+  assert.equal(nudge.length, 2)
+  const tools = conv.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(String(m.content)))
+  const said = tools.find((x) => x.still_too_full)
+  assert.deepEqual(tools.find((x) => x.kept_without_a_word).kept_without_a_word, ['2026-11-26 Thursday'], 'Wednesday is no longer too full after the passport moved')
   assert.deepEqual(said.still_too_full, ['2026-11-25 Wednesday: 8 points, ~5.1 for now'])
   assert.deepEqual(said.still_crowding_a_big_day, ['2026-11-26 Thursday: 19:00 Exam: UX research course with 1 more'])
   // the second finish is accepted although the exam day stays as it is: the model said why
-  assert.equal(b.reply, 'Bike light to Sunday, passport to next Monday; Monday and the exam day stay as they are — the sync and the bank call are fixed.')
+  assert.equal(b.reply, 'Bike light to Sunday, passport to next Monday; Thursday, your exam day, stays as it is — the sync and the bank call are fixed.')
   assert.equal(b.report[1].changes.length, 2)
 })

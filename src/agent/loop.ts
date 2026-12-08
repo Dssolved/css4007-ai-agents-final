@@ -36,6 +36,8 @@ import { WRITE_TOOLS, type WriteCtx } from '../tools/write.ts'
 import { NOTE_TOOLS, suspicion } from '../tools/notes.ts'
 import { balanceOf, DAY_TOOLS } from '../tools/day.ts'
 import { confirm, markUntrusted, startSession, type Session } from './journal.ts'
+import { shared } from './check.ts'
+import { addDays, weekday } from '../data/time.ts'
 
 export const MAX_REQUESTS = 12
 export const MAX_REFUSED = 3
@@ -60,7 +62,8 @@ export interface Link {
   /** journal id (j…) or proposal id (p…) */
   ref: string
   summary: string
-  state: 'done' | 'waiting' | 'said_no'
+  /** kept: a task already in the plan counted for the request as it is (count_existing) */
+  state: 'done' | 'waiting' | 'kept' | 'said_no'
   /** The call that made it — to catch the same change offered again */
   key: string
 }
@@ -82,8 +85,11 @@ export interface Conversation {
   calls: CallLog[]
   /** Write calls already made: key → what happened */
   tried: Map<string, string>
-  /** week_balance was looked at: finish nudges once while days stay too full (MORNING, Week 14) */
-  balance?: 'looked' | 'nudged'
+  /**
+   * week_balance was looked at: finish nudges once while days stay too full (MORNING, Week 14);
+   * the next finish must at least name the days it keeps (Week 15) — asked once more, then accepted
+   */
+  balance?: 'looked' | 'nudged' | 'asked_why'
   /** Every step of every turn (Week 15) */
   trace: TraceStep[]
   /** Spent over the whole conversation */
@@ -120,13 +126,13 @@ export interface RequestReport {
   id: string
   text: string
   status: 'planned' | 'answered' | 'left_open' | 'partly' | 'open'
-  changes: { ref: string; summary: string; state: 'done' | 'waiting' }[]
+  changes: { ref: string; summary: string; state: 'done' | 'waiting' | 'kept' }[]
   times: number
   why?: string
   refused: string[]
 }
 
-const live = (conv: Conversation, id: string) => conv.links.filter((l) => l.requestId === id && l.state !== 'said_no') as (Link & { state: 'done' | 'waiting' })[]
+const live = (conv: Conversation, id: string) => conv.links.filter((l) => l.requestId === id && l.state !== 'said_no') as (Link & { state: 'done' | 'waiting' | 'kept' })[]
 
 /** What happened to each request — computed by code from the journal and checklist, not from the model's words */
 export function requestReport(conv: Conversation): RequestReport[] {
@@ -140,7 +146,7 @@ export function requestReport(conv: Conversation): RequestReport[] {
 /** The per-request list the person sees under the reply */
 export function formatReport(report: RequestReport[]): string {
   if (!report.length) return '(no requests were tracked)'
-  const STATE = { done: 'done', waiting: 'waits for your OK' }
+  const STATE = { done: 'done', waiting: 'waits for your OK', kept: 'already in your plan' }
   return report
     .map((r) => {
       const head = `${r.id} "${r.text}"`
@@ -246,12 +252,65 @@ const finish: Tool<LoopCtx, { reply: string }> = {
         }
       }
     }
+    // …and if it keeps a day too full, the reply must at least say which (live run 4.12: Wednesday
+    // stayed too full without a word). Whether the "why" is good is the person's to judge
+    if (conv.balance === 'nudged') {
+      const b = balanceOf(conv.session)
+      const unnamed = [...new Set([...b.too_full, ...b.keep_light])].filter((d) => !namesDate(a.reply, d))
+      if (unnamed.length) {
+        conv.balance = 'asked_why'
+        return {
+          status: 'refused',
+          kept_without_a_word: unnamed.map((d) => `${d} ${weekday(d)}`),
+          note: 'You keep these days too full or crowding a big event. Name each in your reply with one honest reason (or move something). Next time finish is accepted.',
+        }
+      }
+    }
     ctx.finish = { reply: a.reply }
     return { status: 'finished' }
   },
 }
 
-export const LOOP_TOOLS = [trackRequest, closeRequest, finish] as Tool<LoopCtx>[]
+/** The reply names a day: its date, its weekday ("Wednesday", "Wed"), or "November 25" / "25th" */
+export function namesDate(reply: string, date: string) {
+  const day = weekday(date)
+  const d = Number(date.slice(8, 10))
+  const month = new Date(`${date}T12:00`).toLocaleString('en', { month: 'long' })
+  return reply.includes(date) || new RegExp(String.raw`\b(${day}|${day.slice(0, 3)})\b|\b(${month}|${month.slice(0, 3)})\.? ${d}\b|\b${d}(st|nd|rd|th)\b`, 'i').test(reply)
+}
+
+const countExisting: Tool<LoopCtx, { task_id: string; request_id: string }> = {
+  name: 'count_existing',
+  description:
+    'A task already in the plan this week serves a request as it is — "gym twice" and the gym on Monday is already planned: count it, nothing changes. Only an open task with a day from today to 7 days ahead.',
+  parameters: {
+    type: 'object',
+    properties: {
+      task_id: { type: 'string', maxLength: 40, description: 'Task id from get_plan' },
+      request_id: { type: 'string', maxLength: 10, description: 'Id from track_request' },
+    },
+    required: ['task_id', 'request_id'],
+    additionalProperties: false,
+  },
+  permission: 'read',
+  check: (a, { conv }) => {
+    if (!conv.requests.some((r) => r.id === a.request_id)) return `there is no request "${a.request_id}"`
+    const ds = conv.session.dataset
+    const t = ds.tasks.find((x) => x.id === a.task_id)
+    if (!t || t.doneAt || t.droppedAt) return `there is no open task "${a.task_id}"`
+    if (!t.date || t.date < ds.today || t.date > addDays(ds.today, 7)) return `"${t.title}" is not planned between today and a week ahead`
+    if (conv.links.some((l) => l.ref === t.id && l.state !== 'said_no')) return `"${t.title}" already counts for a request`
+    if (conv.session.pending.some((p) => p.change.kind === 'move_task' && p.change.taskId === t.id)) return `"${t.title}" has a move waiting; it counts through that`
+    return null
+  },
+  run: (a, { conv }) => {
+    const t = conv.session.dataset.tasks.find((x) => x.id === a.task_id)!
+    conv.links.push({ requestId: a.request_id, ref: t.id, summary: `"${t.title}" on ${t.date}${t.time ? ' ' + t.time : ''}`, state: 'kept', key: `count_existing(${t.id})` })
+    return { request_id: a.request_id, counted: t.title, date: t.date, status: requestReport(conv).find((x) => x.id === a.request_id)!.status }
+  },
+}
+
+export const LOOP_TOOLS = [trackRequest, closeRequest, countExisting, finish] as Tool<LoopCtx>[]
 export const AGENT_TOOLS = [...READ_TOOLS, ...DAY_TOOLS, ...WRITE_TOOLS, ...NOTE_TOOLS, ...LOOP_TOOLS] as Tool<LoopCtx>[]
 
 // ── the loop ────────────────────────────────────────────────────────────────────────────────────
@@ -262,11 +321,39 @@ const keyOf = (c: ToolCall) => {
   return `${c.name}(${JSON.stringify(Object.keys(rest).sort().map((k) => [k, rest[k]]))})`
 }
 
-/** Before a write runs: a request id that does not exist, or a change already made / refused */
+/** What a change is about, in words: the task's title or the reminder's text */
+function subjectOf(conv: Conversation, call: ToolCall): string | null {
+  const a = (call.arguments ?? {}) as { title?: unknown; text?: unknown; task_id?: unknown }
+  if (typeof a.title === 'string') return a.title
+  if (typeof a.task_id === 'string') return conv.session.dataset.tasks.find((t) => t.id === a.task_id)?.title ?? null
+  return typeof a.text === 'string' ? a.text : null
+}
+
+/**
+ * A change filed under the wrong request: its subject shares no word with that request, and does
+ * with another one (live run 7.12: the bike light passed as r3 "gym twice", and r4 stayed open) —
+ * or the request is about something specific in the plan and this is not it (live run 8.12:
+ * laundry counted as one of the "gym twice"). A request about nothing in particular ("sort my
+ * week") takes any change.
+ */
+function wrongRequest(conv: Conversation, call: ToolCall, rid: string): string | null {
+  const subject = subjectOf(conv, call)
+  const req = conv.requests.find((r) => r.id === rid)
+  if (!subject || !req || shared(subject, req.text)) return null
+  const best = conv.requests.map((r) => ({ r, n: shared(subject, r.text) })).sort((x, y) => y.n - x.n)[0]
+  if (best?.n) return `"${subject}" looks like ${best.r.id} "${best.r.text}", not ${rid} "${req.text}" — pass request_id ${best.r.id}`
+  const specific = conv.session.dataset.tasks.some((t) => shared(t.title, req.text))
+  return specific ? `"${subject}" is not what ${rid} "${req.text}" is about. File it under the request it serves, or without request_id if it serves none` : null
+}
+
+/** Before a write runs: a request id that does not exist or does not fit, or a change already made / refused */
 function preflight(conv: Conversation, call: ToolCall): string | null {
-  if (!WRITES.has(call.name)) return null
+  if (!WRITES.has(call.name) && call.name !== 'count_existing') return null
   const rid = (call.arguments as { request_id?: unknown } | null)?.request_id
   if (typeof rid === 'string' && !conv.requests.some((r) => r.id === rid)) return `there is no request "${rid}"; ids: ${conv.requests.map((r) => r.id).join(', ') || 'none — call track_request first'}`
+  const wrong = typeof rid === 'string' ? wrongRequest(conv, call, rid) : null
+  if (wrong) return wrong
+  if (!WRITES.has(call.name)) return null
   const before = conv.tried.get(keyOf(call))
   return before ? `you already made exactly this call (${before}). Do something different, or close the request with the reason.` : null
 }
@@ -402,7 +489,8 @@ async function drive(client: ModelClient, conv: Conversation, l: Limits, log: (l
       }
       if (call.name === 'week_balance' && !conv.balance && o.ok) conv.balance = 'looked'
       if (problem?.startsWith('you already made')) repeats++
-      else if (!blocked) {
+      // a wrong or unknown request id is not the change itself: the same change may come again with the right id
+      else if (!blocked && !problem) {
         if (WRITES.has(call.name)) afterWrite(conv, call, o)
         if (!o.ok) failures.set(call.name, (failures.get(call.name) ?? 0) + 1)
       }
