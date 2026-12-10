@@ -99,6 +99,11 @@ export interface Conversation {
   turns: number
   /** Only reading: no tools that change the plan or read the notes (a review, not planning) */
   readOnly?: boolean
+  /**
+   * The app's own tools on top of the loop's (an app that embeds the agent, e.g. "offer to remember
+   * this"): they get the same context and pass through the same limits and trace
+   */
+  extraTools?: Tool<LoopCtx>[]
 }
 
 export type StopReason = 'finished' | 'unfinished' | 'repeating' | 'no_finish' | 'round_limit' | 'call_limit' | 'budget' | 'model_error'
@@ -115,11 +120,11 @@ export interface TurnResult {
   spent: Spent
 }
 
-type LoopCtx = ReadCtx & WriteCtx & { conv: Conversation; finish?: { reply: string } }
+export type LoopCtx = ReadCtx & WriteCtx & { conv: Conversation; finish?: { reply: string } }
 
-export function startConversation(ds: Dataset, system: string, opts: { readOnly?: boolean } = {}): Conversation {
+export function startConversation(ds: Dataset, system: string, opts: { readOnly?: boolean; extraTools?: Tool<LoopCtx>[] } = {}): Conversation {
   const session = startSession(ds)
-  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map(), trace: [], spent: nothingSpent(), lastInput: 0, turns: 0, ...(opts.readOnly ? { readOnly: true } : {}) }
+  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map(), trace: [], spent: nothingSpent(), lastInput: 0, turns: 0, ...(opts.readOnly ? { readOnly: true } : {}), ...(opts.extraTools?.length ? { extraTools: opts.extraTools } : {}) }
 }
 
 // ── the person's requests ───────────────────────────────────────────────────────────────────────
@@ -316,7 +321,7 @@ export const LOOP_TOOLS = [trackRequest, closeRequest, countExisting, finish] as
 export const AGENT_TOOLS = [...READ_TOOLS, ...DAY_TOOLS, ...WRITE_TOOLS, ...NOTE_TOOLS, ...LOOP_TOOLS] as Tool<LoopCtx>[]
 /** A review: the read tools and the loop's own, without count_existing (it only serves changes) */
 export const REVIEW_TOOLS = [...READ_TOOLS, trackRequest, closeRequest, finish] as Tool<LoopCtx>[]
-const toolsOf = (conv: Conversation) => (conv.readOnly ? REVIEW_TOOLS : AGENT_TOOLS)
+const toolsOf = (conv: Conversation) => [...(conv.readOnly ? REVIEW_TOOLS : AGENT_TOOLS), ...(conv.extraTools ?? [])]
 
 // ── the loop ────────────────────────────────────────────────────────────────────────────────────
 
