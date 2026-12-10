@@ -223,7 +223,7 @@ test('G9 a review conversation is read-only: no write or notes tool is offered, 
 
 test('G10 an app tool on top of a review: offered, called through the loop, and the plan stays read-only', async () => {
   const seen: string[] = []
-  const remember = { name: 'remember_x', description: 'offer to remember', parameters: { type: 'object' as const, properties: { text: { type: 'string' as const } }, required: ['text'], additionalProperties: false }, permission: 'read' as const, run: (a: { text: string }) => (seen.push(a.text), { status: 'offered' }) }
+  const remember = { name: 'remember_x', description: 'offer to remember', parameters: { type: 'object' as const, properties: { text: { type: 'string' as const } }, required: ['text'], additionalProperties: false as const }, permission: 'read' as const, run: (a: { text: string }) => (seen.push(a.text), { status: 'offered' }) }
   const cv = startConversation(generate().dataset, 'test', { readOnly: true, extraTools: [remember] })
   const before = tasksOf(cv)
   const t = await runTurn(scripted([[c('remember_x', { text: 'sleep before midnight' }), LAUNDRY], finishAll]), cv, 'I want to sleep before midnight')
