@@ -97,6 +97,8 @@ export interface Conversation {
   /** Input tokens of the last model call: the next one costs at least that */
   lastInput: number
   turns: number
+  /** Only reading: no tools that change the plan or read the notes (a review, not planning) */
+  readOnly?: boolean
 }
 
 export type StopReason = 'finished' | 'unfinished' | 'repeating' | 'no_finish' | 'round_limit' | 'call_limit' | 'budget' | 'model_error'
@@ -115,9 +117,9 @@ export interface TurnResult {
 
 type LoopCtx = ReadCtx & WriteCtx & { conv: Conversation; finish?: { reply: string } }
 
-export function startConversation(ds: Dataset, system: string): Conversation {
+export function startConversation(ds: Dataset, system: string, opts: { readOnly?: boolean } = {}): Conversation {
   const session = startSession(ds)
-  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map(), trace: [], spent: nothingSpent(), lastInput: 0, turns: 0 }
+  return { session, messages: [{ role: 'system', content: system }], requests: [], links: [], calls: [], tried: new Map(), trace: [], spent: nothingSpent(), lastInput: 0, turns: 0, ...(opts.readOnly ? { readOnly: true } : {}) }
 }
 
 // ── the person's requests ───────────────────────────────────────────────────────────────────────
@@ -312,6 +314,9 @@ const countExisting: Tool<LoopCtx, { task_id: string; request_id: string }> = {
 
 export const LOOP_TOOLS = [trackRequest, closeRequest, countExisting, finish] as Tool<LoopCtx>[]
 export const AGENT_TOOLS = [...READ_TOOLS, ...DAY_TOOLS, ...WRITE_TOOLS, ...NOTE_TOOLS, ...LOOP_TOOLS] as Tool<LoopCtx>[]
+/** A review: the read tools and the loop's own, without count_existing (it only serves changes) */
+export const REVIEW_TOOLS = [...READ_TOOLS, trackRequest, closeRequest, finish] as Tool<LoopCtx>[]
+const toolsOf = (conv: Conversation) => (conv.readOnly ? REVIEW_TOOLS : AGENT_TOOLS)
 
 // ── the loop ────────────────────────────────────────────────────────────────────────────────────
 
@@ -425,7 +430,7 @@ function screen(conv: Conversation, name: string, o: ToolOutcome): { o: ToolOutc
 }
 
 async function drive(client: ModelClient, conv: Conversation, l: Limits, log: (line: string) => void): Promise<TurnResult> {
-  const tools = AGENT_TOOLS.map(specOf)
+  const tools = toolsOf(conv).map(specOf)
   const turn = conv.turns
   const before = { ...conv.spent }
   let refused = 0
@@ -488,7 +493,7 @@ async function drive(client: ModelClient, conv: Conversation, l: Limits, log: (l
         ? { ok: false, name: call.name, args: call.arguments, kind: 'blocked', error: blocked }
         : problem
           ? { ok: false, name: call.name, args: call.arguments, kind: 'invalid_args', error: problem }
-          : callTool(AGENT_TOOLS, call, ctx)
+          : callTool(toolsOf(conv), call, ctx)
       const { o, lowered } = screen(conv, call.name, raw)
       if (!blocked) {
         calls++

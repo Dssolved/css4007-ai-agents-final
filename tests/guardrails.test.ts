@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { generate, INJECTION_DAY, INJECTION_TEXT } from '../src/data/generate.ts'
 import type { Dataset } from '../src/data/types.ts'
-import { AGENT_TOOLS, answerChecklist, resumeTurn, runTurn, startConversation, type Conversation } from '../src/agent/loop.ts'
+import { AGENT_TOOLS, REVIEW_TOOLS, answerChecklist, resumeTurn, runTurn, startConversation, type Conversation } from '../src/agent/loop.ts'
 import { undo } from '../src/agent/journal.ts'
 import { suspicion } from '../src/tools/notes.ts'
 import { formatTrace } from '../src/agent/trace.ts'
@@ -206,4 +206,17 @@ test('G7c what is left: an evasive title is not detected — the harm is bounded
   const big = conv()
   await runTurn(scripted([[c('move_task', { task_id: 't207', to_date: '2026-11-27' }), c('move_task', { task_id: 't213', to_date: '2026-12-05' })], finishAll]), big, '…')
   assert.deepEqual(big.calls.slice(0, 2).map((x) => x.status), ['waiting_for_confirmation', 'waiting_for_confirmation'])
+})
+
+test('G9 a review conversation is read-only: no write or notes tool is offered, and one called anyway does nothing', async () => {
+  const cv = startConversation(generate().dataset, 'test', { readOnly: true })
+  const before = tasksOf(cv)
+  const model = scripted([[LAUNDRY, c('add_task', { title: 'Call mum', date: '2026-11-24' }), c('search_notes', { from: '2026-11-16', to: '2026-11-22' })], finishAll])
+  const t = await runTurn(model, cv, 'How was my week?')
+  assert.equal(t.stop, 'finished')
+  assert.deepEqual(REVIEW_TOOLS.map((x) => x.name).filter((n) => /task|reminder|notes|count_existing|find_room/.test(n)), [], 'nothing that changes the plan or reads notes is offered')
+  assert.deepEqual(tasksOf(cv), before)
+  assert.equal(cv.session.journal.length + cv.session.pending.length, 0)
+  assert.ok(cv.calls.filter((x) => ['move_task', 'add_task', 'search_notes'].includes(x.name)).every((x) => !x.ok))
+  assert.equal(cv.session.untrusted, false, 'notes were never read')
 })
