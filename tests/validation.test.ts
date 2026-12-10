@@ -65,6 +65,20 @@ test('a change filed under the wrong request is refused with the right id (live 
   assert.equal(free.status, 'done', 'without a request it runs as usual')
 })
 
+test('a request to lighten the week takes any task, even when it names the exam (eval run 10.12)', async () => {
+  const cv = conv()
+  await runTurn(
+    scripted([
+      [c('track_request', { text: 'Make the week ahead lighter, it feels like too much with the exam and the hand-in' })],
+      [c('move_task', { task_id: 't213', to_date: '2026-11-25', request_id: 'r1' })],
+    ]),
+    cv,
+    '…',
+    3,
+  )
+  assert.ok(cv.calls[1].ok, cv.calls[1].error)
+})
+
 test('count_existing: the gym already planned counts for "gym twice"; nothing changes (open question of Week 14)', async () => {
   const cv = conv()
   const t = await runTurn(

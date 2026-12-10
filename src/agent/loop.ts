@@ -336,12 +336,19 @@ function subjectOf(conv: Conversation, call: ToolCall): string | null {
  * laundry counted as one of the "gym twice"). A request about nothing in particular ("sort my
  * week") takes any change.
  */
+/**
+ * A request to change the load as a whole takes any task, even when it names what weighs on it
+ * (eval run 10.12: "make the week lighter … the exam and the hand-in" refused moving the fridge)
+ */
+const REBALANCE = /\b(light(er|en)?|too (much|full|busy)|easier|free up|less|(re)?balanc\w*|overload\w*|sort|organi[sz]e|clear)\b/i
+
 function wrongRequest(conv: Conversation, call: ToolCall, rid: string): string | null {
   const subject = subjectOf(conv, call)
   const req = conv.requests.find((r) => r.id === rid)
   if (!subject || !req || shared(subject, req.text)) return null
   const best = conv.requests.map((r) => ({ r, n: shared(subject, r.text) })).sort((x, y) => y.n - x.n)[0]
   if (best?.n) return `"${subject}" looks like ${best.r.id} "${best.r.text}", not ${rid} "${req.text}" — pass request_id ${best.r.id}`
+  if (REBALANCE.test(req.text)) return null
   const specific = conv.session.dataset.tasks.some((t) => shared(t.title, req.text))
   return specific ? `"${subject}" is not what ${rid} "${req.text}" is about. File it under the request it serves, or without request_id if it serves none` : null
 }

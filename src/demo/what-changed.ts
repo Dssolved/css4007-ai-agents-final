@@ -14,6 +14,7 @@ import { commonChange } from '../analytics/change.ts'
 import { callTool } from '../tools/registry.ts'
 import { READ_TOOLS } from '../tools/read.ts'
 import { formatReport, runTurn, startConversation, type CallLog } from '../agent/loop.ts'
+import type { Limits } from '../agent/limits.ts'
 import { systemPrompt } from './ask.ts'
 import { PLANNING } from './plan-week.ts'
 
@@ -52,9 +53,9 @@ export function namesDay(reply: string, date: string) {
   )
 }
 
-export async function whatChanged(client: ModelClient, ds: Dataset, log = console.log) {
+export async function whatChanged(client: ModelClient, ds: Dataset, log = console.log, limits: Partial<Limits> = {}) {
   const conv = startConversation(ds, `${systemPrompt(ds)}\n${PLANNING}`)
-  const turn = await runTurn(client, conv, QUESTION, 12, log)
+  const turn = await runTurn(client, conv, QUESTION, { maxRounds: 12, ...limits }, log)
   return { conv, turn, windows: windowsUsed(ds, conv.calls), change: commonChange(ds) }
 }
 

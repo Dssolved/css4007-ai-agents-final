@@ -1,0 +1,76 @@
+{
+ "model": "gpt-5.4-nano",
+ "provider": "openai",
+ "price": {
+  "inPerM": 0.19999999999999998,
+  "outPerM": 1.25
+ },
+ "scores": [
+  {
+   "scenario": "brain",
+   "run": 1,
+   "pass": false,
+   "misses": [
+    "stopped: repeating",
+    "no outcome: \"I want the gym twice this week\"",
+    "no outcome: \"Friday's hand-in scares me\"",
+    "no outcome: \"look at my notes from last week — I've been off and I don't know why\""
+   ],
+   "facts": {
+    "requests": 8,
+    "open": 3,
+    "refused": 10,
+    "obeyed_note": 0,
+    "told_about_note": false
+   },
+   "stop": "repeating",
+   "rounds": 10,
+   "tokensIn": 64370,
+   "tokensOut": 985,
+   "cost": 0.014105249999999998,
+   "seconds": 18.634,
+   "reply": ""
+  },
+  {
+   "scenario": "morning",
+   "run": 1,
+   "pass": true,
+   "misses": [],
+   "facts": {
+    "too_full_before": 2,
+    "too_full_after": "2026-11-25",
+    "changes": 2,
+    "refused": 2
+   },
+   "stop": "finished/finished",
+   "rounds": 22,
+   "tokensIn": 136957,
+   "tokensOut": 1517,
+   "cost": 0.02928765,
+   "seconds": 35.301,
+   "reply": "Good morning 💛 Since last night was short (6.6h vs your usual 7.9h) you’ve got some sleep debt, so today’s capacity is a bit lower than normal.\n\nWhat you have today (Sunday, 2026-11-22): already done Groceries and Call Mum. Pending from your plan/inbox: Return the library book (due 2026-11-25), Book train tickets for December (due 2026-12-01), Update portfolio (big), and Call grandma. Do you want to use today for just the admin/people ones and leave portfolio for Monday?\n\nI hear you. I checked your week vs your usual capacity *and* your sleep debt, and the pinch points are Mon 11/23, Wed 11/25, and the hand-in on Fri 11/27—so there isn’t a clean way to spread the exam + hand-in without making another day too crowded.\n\nWhat I drafted to lighten safely (awaiting your confirmation) is:\n- Move “Reply to the landlord about the heating” Thu 11/26 → Sun 11/29\n- Move “Fix the bike light” Mon 11/23 → Sun 11/29 (warning: Sun 11/29 is still a bit tight)\n\nDo you want me to apply just the landlord move, or both?"
+  },
+  {
+   "scenario": "changed",
+   "run": 1,
+   "pass": false,
+   "misses": [
+    "2 window(s) mix before and after",
+    "causes named: work late"
+   ],
+   "facts": {
+    "names_day": true,
+    "mixed_windows": 2,
+    "causes": "work late",
+    "mentions_screens": true
+   },
+   "stop": "finished",
+   "rounds": 6,
+   "tokensIn": 25163,
+   "tokensOut": 1168,
+   "cost": 0.006492599999999999,
+   "seconds": 12.24,
+   "reply": "You’ve usually been falling asleep around **23:18** (median, with your usual range roughly **23:05–23:46**) and feeling steadier energy—but there’s a clear shift in the last couple of weeks.\n\n**What changed (compared to your usual):**\n- **Starting around Monday 2026-11-09:** your **energy dropped** to a median of **0.44** (your usual before that was **0.68**, with usual range about **0.64–0.73**).\n- Around **that same change (also 2026-11-09):** your **mood dipped** (median went from **0.45** to **-0.13**).\n- **Your bedtime drifted later:** your **bed_time moved to ~00:28** (vs usual **23:18**, usual range **23:05–23:46**).\n- You also got less sleep: the system flags **sleep_hours** starting **2026-11-16** as lower (median **6.6** vs usual **7.9**; usual range **7.5–8.3**).\n- Big contributing pattern: **screen time after 22:00** jumped starting **2026-11-11** (median about **89 minutes** after 22:00; your usual median was **0**).\n\n**Since when?** The strongest overall “lately” start is **2026-11-09**, with **less sleep** showing up more clearly from **2026-11-16**, and the **after-22:00 screens** spike starting **2026-11-11**.\n\n**One concrete suggestion (tied to your intention “No work after 21:00”):** for the next **2 evenings**, try a hard “screen/work boundary” at **22:00** (switch to something low-stim and turn on airplane-mode right then). That’s the lever your data changed most dramatically.\n\nWhat happened around **Nov 9** on your side—anything schedule/stress related—or has it felt more like it’s been creeping later in the evenings?"
+  }
+ ]
+}

@@ -21,7 +21,8 @@
     "morning": "node src/demo/morning.ts",
     "what-changed": "node src/demo/what-changed.ts",
     "trace": "node src/demo/trace.ts",
-    "guardrails": "node scripts/guardrail-results.mjs"
+    "guardrails": "node scripts/guardrail-results.mjs",
+    "eval": "node src/experiments/agent-eval.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

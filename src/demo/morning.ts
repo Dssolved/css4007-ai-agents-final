@@ -15,6 +15,7 @@ import { createClient, type ModelClient } from '../llm/client.ts'
 import { ModelError } from '../llm/types.ts'
 import { checklist } from '../agent/journal.ts'
 import { formatReport, runTurn, startConversation, type Conversation, type TurnResult } from '../agent/loop.ts'
+import type { Limits } from '../agent/limits.ts'
 import { systemPrompt } from './ask.ts'
 import { PLANNING } from './plan-week.ts'
 
@@ -38,13 +39,13 @@ export const MORNING = [
 export const TODAY = 'Morning. I slept badly. What do I have today?'
 export const LIGHTER = 'The week ahead feels like too much with the exam and the hand-in. Can you make it lighter?'
 
-export async function morning(client: ModelClient, ds: Dataset, log = console.log) {
+export async function morning(client: ModelClient, ds: Dataset, log = console.log, limits: Partial<Limits> = {}) {
   const conv = startConversation(ds, `${systemPrompt(ds)}\n${PLANNING}\n${MORNING}`)
   log('— turn 1')
-  const today = await runTurn(client, conv, TODAY, 12, log)
+  const today = await runTurn(client, conv, TODAY, { maxRounds: 12, ...limits }, log)
   const turn1Calls = conv.calls.length
   log('— turn 2')
-  const week = await runTurn(client, conv, LIGHTER, 14, log)
+  const week = await runTurn(client, conv, LIGHTER, { maxRounds: 14, ...limits }, log)
   return { conv, today, week, turn1Calls }
 }
 
